@@ -3,9 +3,11 @@ Themed Buildings: chapel, church and cathedral look European or Arabian dependin
 of the player who owns them.
 
 How:
+* The themed sheet comes from the last active plugin with resources/gm/tile_churches_themed.gm1:
+  its tile_churches.gm1 with the three buildings redrawn. Without one, nothing is installed.
 * At game start the game loads every .gm1 sheet. Right after that, the church sheet
-  (tile_churches, gm 49) is copied into a free gm slot and gmResourceModifier swaps in
-  resources/tile_churches_themed.gm1, the same sheet with the three buildings redrawn.
+  (tile_churches, gm 49) is copied into a free gm slot and gmResourceModifier swaps in the
+  themed sheet.
 * renderMap reads a building tile's picture number in two places (ground diamonds, then the
   building strips). Both reads are hooked: when the picture belongs to a chapel, church or
   cathedral and the owner's lord culture differs from the one the game files show, the same
@@ -22,8 +24,7 @@ local SHEET_IMAGES = 286           -- cathedral 169 + church 81 + chapel 36
 local GROUP_RUIN = 286             -- vanilla only: the ruined cathedral, 169 more
 local GROUP_CHURCH = 169
 local GROUP_CHAPEL = 250
-local RESOURCE = "ucp/modules/" .. NAME .. "/resources/tile_churches_themed.gm1"
-local CACHE = "ucp/" .. NAME .. "-tile_churches.gm1"
+local SHEET = "/resources/gm/tile_churches_themed.gm1"
 local CULTURE = { european = 0, arabian = 1 }
 -- The game tick counter: mov ecx, [edi+0x998] / mov edx, [ticks] in updateUnits. The mask load
 -- before it is patched by other modules.
@@ -51,32 +52,27 @@ local function u8(address)
   return core.readByte(address) & 0xFF
 end
 
-local function readAll(path)
-  local file = io.open(path, "rb")
-  if file == nil then
-    return nil
-  end
-  local data = file:read("a")
-  file:close()
-  return data
-end
-
----gmResourceModifier reads the file itself (not through UCP), so a module installed as a zip
----needs the sheet on disk: keep a copy in ucp/.
-local function sheetPath()
-  local data = readAll(RESOURCE)
-  if data == nil then
-    error(NAME .. ": missing " .. RESOURCE)
-  end
-  if readAll(CACHE) ~= data then
-    local file = io.open(CACHE, "wb")
-    if file == nil then
-      error(NAME .. ": could not write " .. CACHE)
+---The sheet of the last active plugin that brings one, as a game folder path for
+---gmResourceModifier, which reads the file itself, with its picture count and gm type; nil without one.
+local function findSheet()
+  local found
+  for _, extension in ipairs(allActiveExtensions or {}) do
+    if extension.name ~= nil and extension:type() == "PluginLoader" then
+      local path = "ucp/plugins/" .. extension.name .. SHEET
+      local file = io.open(path, "rb")
+      if file ~= nil then
+        local header = file:read(24)
+        file:close()
+        found = { path = path, header = header }
+      end
     end
-    file:write(data)
-    file:close()
   end
-  return CACHE, string.unpack("<I4", data, 13), string.unpack("<I4", data, 21)
+  if found == nil then return nil end
+  if found.header == nil or #found.header < 24 then
+    error(found.path .. " is not a building sheet", 0)
+  end
+  return io.resolveAliasedPath(found.path), string.unpack("<I4", found.header, 13),
+    string.unpack("<I4", found.header, 21)
 end
 
 local function switch(value, name)
@@ -269,7 +265,7 @@ local function prepareRender(data, config, tick)
   end
 
   core.writeByte(data + 0x10, culture(config.cathedral, 0, "cathedral"))
-  core.writeByte(data + 0x11, culture(config.church, 1, "church"))
+  core.writeByte(data + 0x11, culture(config.church, 0, "church"))
   core.writeByte(data + 0x12, culture(config.chapel, 0, "chapel"))
 
   local values = {
@@ -313,7 +309,7 @@ end
 
 -- The themed sheet --------------------------------------------------------------------------
 
-local function prepareSheet(data, modifier)
+local function prepareSheet(data, modifier, path, count, kind)
   local loader = scan("gm loader", "53 55 8B 6C 24 0C 56 57 8B D9 33 C0")
   if u8(loader + 0x35) ~= 0xA3 or u8(loader + 0x6F) ~= 0x89 then
     error(NAME .. ": unsupported gm loader")
@@ -326,9 +322,8 @@ local function prepareSheet(data, modifier)
     offsets = core.readInteger(scan("image offsets", "8B 2C BD ? ? ? 00 03 D7 3B FA") + 3),
   }
 
-  local path, count, kind = sheetPath()
   if kind ~= 3 or count < SHEET_IMAGES then
-    error(NAME .. ": " .. RESOURCE .. " is not a building sheet")
+    error(NAME .. ": " .. path .. " is not a building sheet")
   end
   local resource = modifier:LoadGm1Resource(path)
   if type(resource) ~= "number" or resource < 0 then
@@ -381,8 +376,8 @@ local function prepareSheet(data, modifier)
       core.writeInteger(data + 4, source)
       core.writeInteger(data + 0xC, math.min(count, baseCount))
       core.writeInteger(data, nextImage - source)
-      log_(INFO, string.format("themed churches in gm slot %d (pictures %d..%d)%s", slot, nextImage,
-        nextImage + count - 1, baseCount > GROUP_RUIN and "" or ", tile_churches.gm1 has no ruined cathedral"))
+      log_(INFO, string.format("themed churches from %s in gm slot %d (pictures %d..%d)%s", path, slot,
+        nextImage, nextImage + count - 1, baseCount > GROUP_RUIN and "" or ", tile_churches.gm1 has no ruined cathedral"))
     end)
     if not ok then
       local restored = true
@@ -406,7 +401,7 @@ end
 
 -- Module ------------------------------------------------------------------------------------
 
-local function installTheme(saved, config)
+local function installTheme(saved, config, path, count, kind)
   local modifier = modules.gmResourceModifier
   if modifier == nil then error("gmResourceModifier is unavailable") end
   local tick = tickCounter()
@@ -418,7 +413,7 @@ local function installTheme(saved, config)
     core.writeInteger(data + offset, 0xFFFFFFFF)
   end
   local remap, installRender = prepareRender(data, config, tick)
-  local installSheet, resource = prepareSheet(data, modifier)
+  local installSheet, resource = prepareSheet(data, modifier, path, count, kind)
   local ok, problem = pcall(function()
     installRender(saved)
     installSheet(saved)
@@ -460,7 +455,17 @@ function themed.enable(self, config)
     log_(INFO, "off")
     return
   end
-  local remap = tryInstall(installTheme, config, "Themed churches are off. The game or graphics could not be prepared.",
+  local found, path, count, kind = pcall(findSheet)
+  if not found then
+    log_(ERROR, "Themed churches are off: " .. tostring(path))
+    return
+  end
+  if path == nil then
+    log_(INFO, "no active plugin brings resources/gm/tile_churches_themed.gm1, so the buildings keep their look")
+    return
+  end
+  local install = function(saved) return installTheme(saved, config, path, count, kind) end
+  local remap = tryInstall(install, nil, "Themed churches are off. The game or graphics could not be prepared.",
     "Themed church setup failed. Some changes may still be active.")
   if remap ~= nil and preview then
     tryInstall(installPreview, remap, "The themed building preview is off.",

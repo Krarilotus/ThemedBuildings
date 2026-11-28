@@ -1,4 +1,4 @@
-"""Build module/resources/tile_churches_themed.gm1 from the themed building PNGs.
+"""Build a texture plugin's resources/gm/tile_churches_themed.gm1 from the themed building PNGs.
 
 The game draws a building tile by tile: every footprint tile has a 30x16 ground diamond, and
 the tiles along the two front edges also carry a vertical strip of the building above them
@@ -13,7 +13,7 @@ base tile_churches.gm1 whose three buildings are replaced:
 
 A PNG is 32*N-2 wide with the footprint's front corner on its bottom row.
 
-    python tools/build_gm1.py [--png-dir DIR] [--base GM1] [--check]
+    python tools/build_gm1.py [--png-dir DIR] [--base GM1] [--out GM1] [--check]
 --check draws every group back the way the game does and reports how many opaque PNG pixels
 it could not place (they sit outside the building's tiles and strips); the drawings go to
 check/.
@@ -26,7 +26,7 @@ GAME = r'H:\steam\steamapps\common\Stronghold Crusader Extreme UCP3 new'
 PLUGIN = os.path.join(GAME, 'ucp', 'plugins', 'Reconquista-1.0.0', 'resources')
 PNG_DIR = os.path.join(PLUGIN, 'themed buildings')
 BASES = [os.path.join(PLUGIN, 'gmx', 'tile_churches.gm1'), os.path.join(GAME, 'gm', 'tile_churches.gm1')]
-OUT = os.path.join(HERE, 'module', 'resources', 'tile_churches_themed.gm1')
+OUT = os.path.join(GAME, 'ucp', 'plugins', 'Reconquista-Textures-1.0.0', 'resources', 'gm', 'tile_churches_themed.gm1')
 CHECK = os.path.join(HERE, 'check')
 GROUPS = [(0, 13, 'grand_mosque.png'), (1, 9, 'church.png'), (2, 6, 'small_mosque.png'),
           (3, 13, 'ruine_grand_mosque.png')]
@@ -247,9 +247,10 @@ def main():
     for h in heads:
         out += struct.pack(HEAD, *h)
     out += data
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    open(OUT, 'wb').write(out)
-    print('wrote', OUT, len(out), 'bytes')
+    target = os.path.abspath(arg('--out', OUT))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    open(target, 'wb').write(out)
+    print('wrote', target, len(out), 'bytes')
 
 
 if __name__ == '__main__':
